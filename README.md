@@ -1,3 +1,11 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/logo.png" />
+    <img src="assets/logo.png" alt="Magellan" width="280" />
+  </picture>
+</p>
+
 # Magellan — Interactive 2D/3D Mind-Map Canvas
 
 Magellan is a zero-build browser-native web application for creating mind maps with styled text boxes and dynamic connectors in both a **2D Miro-like canvas** and a **3D Three.js spatial canvas**, supporting **bidirectional 2D ↔ 3D mode switching** with coplanar layout conversion and AABB collision checking.

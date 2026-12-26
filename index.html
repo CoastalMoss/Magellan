@@ -4,13 +4,24 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Magellan — 2D/3D Mind-Map Canvas</title>
-    <link rel="icon" href="data:," />
+    <link rel="icon" type="image/png" href="./assets/logo.png" />
     <link rel="stylesheet" href="./styles/main.css" />
     <script type="module" src="./src/main.js"></script>
   </head>
   <body>
     <div id="app" class="app-shell">
       <header id="toolbar" class="toolbar" role="toolbar" aria-label="Mind-map toolbar">
+        <div class="toolbar-brand" data-testid="app-logo-wrap">
+          <img
+            src="./assets/logo.png"
+            alt="Magellan"
+            class="toolbar-logo"
+            data-testid="app-logo"
+          />
+        </div>
+
+        <div class="toolbar-divider" aria-hidden="true"></div>
+
         <div class="toolbar-group" aria-label="Mode controls">
           <button type="button" class="btn btn-mode is-active" data-testid="btn-mode-2d">2D</button>
           <button type="button" class="btn btn-mode" data-testid="btn-mode-3d">3D</button>
