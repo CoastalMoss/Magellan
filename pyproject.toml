@@ -1,0 +1,23 @@
+[project]
+name = "magellan"
+version = "0.1.0"
+description = "Interactive 2D/3D Mind-Map Canvas and test harness"
+requires-python = ">=3.12"
+dependencies = [
+    "pytest>=8.0",
+    "playwright>=1.49",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/unit"]
+python_files = ["test_*.py"]
+addopts = "-v --tb=short"
+markers = [
+    "harness_smoke: self-contained Edge/SwiftShader WebGL harness smoke test",
+    "allow_console_errors: allow console.error in negative import/storage tests",
+    "tier1: Tier 1 feature coverage E2E tests",
+    "tier2: Tier 2 boundary and corner-case E2E tests",
+    "tier3: Tier 3 pairwise cross-feature combination E2E tests",
+    "tier4: Tier 4 real-world application scenarios and sample map tests",
+    "tier5: Tier 5 white-box adversarial E2E tests",
+]

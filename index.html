@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Magellan — 2D/3D Mind-Map Canvas</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./styles/main.css" />
+    <script type="module" src="./src/main.js"></script>
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <header id="toolbar" class="toolbar" role="toolbar" aria-label="Mind-map toolbar">
+        <div class="toolbar-group" aria-label="Mode controls">
+          <button type="button" class="btn btn-mode is-active" data-testid="btn-mode-2d">2D</button>
+          <button type="button" class="btn btn-mode" data-testid="btn-mode-3d">3D</button>
+          <span class="mode-badge" data-testid="mode-indicator">2D</span>
+          <label class="toolbar-label">
+            <span>Plane</span>
+            <select class="toolbar-select" data-testid="select-projection-plane" aria-label="Projection plane">
+              <option value="xy">XY (Front)</option>
+              <option value="xz">XZ (Top)</option>
+              <option value="yz">YZ (Side)</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="toolbar-divider" aria-hidden="true"></div>
+
+        <div class="toolbar-group" aria-label="Editor tools">
+          <button type="button" class="btn is-active" data-testid="tool-select">Select</button>
+          <button type="button" class="btn" data-testid="tool-add-box">Add Box</button>
+          <button type="button" class="btn" data-testid="tool-connect">Connect</button>
+          <button type="button" class="btn btn-danger" data-testid="btn-delete" disabled>Delete</button>
+          <button type="button" class="btn" data-testid="btn-undo" disabled>Undo</button>
+          <button type="button" class="btn" data-testid="btn-redo" disabled>Redo</button>
+          <button type="button" class="btn" data-testid="btn-fit">Fit</button>
+        </div>
+
+        <div class="toolbar-divider" aria-hidden="true"></div>
+
+        <div class="toolbar-group" aria-label="Sample maps and JSON IO">
+          <select class="toolbar-select toolbar-select-sample" data-testid="select-sample-map" aria-label="Sample map"></select>
+          <button type="button" class="btn" data-testid="btn-load-sample">Load Sample</button>
+          <button type="button" class="btn" data-testid="btn-export-json">Export JSON</button>
+          <label class="btn btn-file-upload">
+            <span>Import JSON</span>
+            <input
+              type="file"
+              accept=".json,application/json"
+              class="file-input-hidden"
+              data-testid="input-import-json"
+            />
+          </label>
+        </div>
+      </header>
+
+      <div class="error-banner" data-testid="error-banner" role="alert" hidden>
+        <span class="error-banner-message" data-testid="error-banner-message"></span>
+        <button
+          type="button"
+          class="btn-close-banner"
+          data-testid="error-banner-dismiss"
+          aria-label="Dismiss error"
+        >
+          &times;
+        </button>
+      </div>
+
+      <main class="workspace">
+        <section class="viewport-stage" aria-label="Mind-map canvas">
+          <div class="canvas-viewport canvas-2d" data-testid="canvas-2d" tabindex="0"></div>
+          <div class="canvas-viewport canvas-3d" data-testid="canvas-3d" tabindex="0" hidden></div>
+        </section>
+
+        <aside id="inspector" class="inspector-panel" aria-label="Properties inspector">
+          <h2 class="inspector-title">Inspector</h2>
+          <p class="inspector-empty" data-testid="inspector-empty">
+            Select a text box or connector to edit its properties.
+          </p>
+
+          <section class="inspector-section" data-testid="inspector-box-section">
+            <h3 class="inspector-section-title">Text Box</h3>
+            <label class="field-group">
+              <span class="field-label">Text</span>
+              <textarea
+                class="field-textarea"
+                rows="3"
+                data-testid="inspector-text"
+                disabled
+              ></textarea>
+            </label>
+
+            <div class="field-grid-3">
+              <label class="field-group">
+                <span class="field-label">X</span>
+                <input type="number" step="1" class="field-input" data-testid="inspector-x" disabled />
+              </label>
+              <label class="field-group">
+                <span class="field-label">Y</span>
+                <input type="number" step="1" class="field-input" data-testid="inspector-y" disabled />
+              </label>
+              <label class="field-group">
+                <span class="field-label">Z</span>
+                <input type="number" step="1" class="field-input" data-testid="inspector-z" disabled />
+              </label>
+            </div>
+
+            <div class="field-grid-2">
+              <label class="field-group">
+                <span class="field-label">Width</span>
+                <input type="number" min="40" step="1" class="field-input" data-testid="inspector-w" disabled />
+              </label>
+              <label class="field-group">
+                <span class="field-label">Height</span>
+                <input type="number" min="32" step="1" class="field-input" data-testid="inspector-h" disabled />
+              </label>
+            </div>
+
+            <div class="field-grid-2">
+              <label class="field-group">
+                <span class="field-label">Shape</span>
+                <select class="field-input" data-testid="inspector-shape" disabled>
+                  <option value="rounded">Rounded</option>
+                  <option value="rect">Rectangle</option>
+                  <option value="circle">Circle / Oval</option>
+                  <option value="diamond">Diamond</option>
+                  <option value="hexagon">Hexagon</option>
+                  <option value="pentagon">Pentagon Banner</option>
+                  <option value="cylinder">Cylinder</option>
+                  <option value="sticky">Sticky Note</option>
+                  <option value="text">Text Only</option>
+                </select>
+              </label>
+              <label class="field-group">
+                <span class="field-label">Font Size</span>
+                <input
+                  type="number"
+                  min="8"
+                  max="72"
+                  step="1"
+                  class="field-input"
+                  data-testid="inspector-font-size"
+                  disabled
+                />
+              </label>
+            </div>
+
+            <div class="field-grid-3">
+              <label class="field-group">
+                <span class="field-label">Fill</span>
+                <div class="color-control">
+                  <input type="color" class="field-color" data-testid="inspector-fill-color" disabled />
+                  <button
+                    type="button"
+                    class="btn-mini"
+                    data-testid="inspector-fill-transparent"
+                    title="Set transparent fill"
+                    disabled
+                  >
+                    None
+                  </button>
+                </div>
+              </label>
+              <label class="field-group">
+                <span class="field-label">Border</span>
+                <div class="color-control">
+                  <input type="color" class="field-color" data-testid="inspector-border-color" disabled />
+                  <button
+                    type="button"
+                    class="btn-mini"
+                    data-testid="inspector-border-transparent"
+                    title="Set transparent border"
+                    disabled
+                  >
+                    None
+                  </button>
+                </div>
+              </label>
+              <label class="field-group">
+                <span class="field-label">Text Color</span>
+                <input type="color" class="field-color" data-testid="inspector-text-color" disabled />
+              </label>
+            </div>
+          </section>
+
+          <section class="inspector-section" data-testid="inspector-connector-section">
+            <h3 class="inspector-section-title">Connector</h3>
+            <label class="field-group">
+              <span class="field-label">Label</span>
+              <input type="text" class="field-input" data-testid="inspector-connector-label" disabled />
+            </label>
+
+            <div class="field-grid-2">
+              <label class="field-group">
+                <span class="field-label">Style</span>
+                <select class="field-input" data-testid="inspector-connector-style" disabled>
+                  <option value="solid">Solid</option>
+                  <option value="dashed">Dashed</option>
+                  <option value="dotted">Dotted</option>
+                </select>
+              </label>
+              <label class="field-group">
+                <span class="field-label">Routing</span>
+                <select class="field-input" data-testid="inspector-connector-routing" disabled>
+                  <option value="orthogonal">Orthogonal</option>
+                  <option value="straight">Straight</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="field-grid-2">
+              <label class="field-group">
+                <span class="field-label">Arrow</span>
+                <select class="field-input" data-testid="inspector-connector-arrow" disabled>
+                  <option value="end">End</option>
+                  <option value="both">Both</option>
+                  <option value="none">None</option>
+                </select>
+              </label>
+              <label class="field-group">
+                <span class="field-label">Color</span>
+                <input type="color" class="field-color" data-testid="inspector-connector-color" disabled />
+              </label>
+            </div>
+          </section>
+        </aside>
+      </main>
+
+      <div
+        class="modal-backdrop"
+        data-testid="collision-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="collision-modal-title"
+        hidden
+      >
+        <div class="modal-card">
+          <h2 id="collision-modal-title" class="modal-title">Cannot Squash 3D Map to 2D</h2>
+          <p class="modal-summary" data-testid="collision-summary"></p>
+          <ul class="collision-list" data-testid="collision-list"></ul>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-primary" data-testid="collision-dismiss">
+              Stay in 3D &amp; Resolve
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Mappa 3D — Editor3D Unit Test Harness</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #f8fafc;
+      }
+      #scene-root {
+        width: 100vw;
+        height: 100vh;
+        position: relative;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="scene-root" data-testid="canvas-3d"></div>
+    <script type="module">
+      import {
+        createDocument,
+        createBox,
+        updateBox,
+        deleteBox,
+        createConnector,
+        deleteConnector,
+      } from '/src/core/model.js';
+      import { Scene3D } from '/src/editor3d/Scene3D.js';
+
+      const root = document.getElementById('scene-root');
+      let doc = createDocument({ mode: '3d', activePlane: 'xy', planeOffset: 0 });
+      let uiState = {
+        selectedBoxIds: [],
+        selectedConnectorId: null,
+        activeTool: 'select',
+        connectSourceId: null,
+        collidingBoxIds: [],
+        editingBoxId: null,
+      };
+      const events = [];
+
+      function pushEvent(type, payload) {
+        events.push({ type, payload });
+      }
+
+      const scene = new Scene3D(root, {
+        onSelect(payload) {
+          pushEvent('onSelect', payload);
+          uiState = {
+            ...uiState,
+            selectedBoxIds: payload.boxIds ? [...payload.boxIds] : [],
+            selectedConnectorId: payload.connectorId ?? null,
+            connectSourceId:
+              uiState.activeTool === 'connect' && payload.boxIds && payload.boxIds.length === 1
+                ? payload.boxIds[0]
+                : null,
+          };
+          scene.render(doc, uiState);
+        },
+        onMoveBox(boxId, pos) {
+          pushEvent('onMoveBox', { boxId, pos });
+          doc = updateBox(doc, boxId, { x: pos.x, y: pos.y, z: pos.z });
+          scene.render(doc, uiState);
+        },
+        onResizeBox(boxId, size) {
+          pushEvent('onResizeBox', { boxId, size });
+          doc = updateBox(doc, boxId, {
+            width: size.width,
+            height: size.height,
+            depth: size.depth,
+          });
+          scene.render(doc, uiState);
+        },
+        onEditText(boxId, text) {
+          pushEvent('onEditText', { boxId, text });
+          if (typeof text === 'string' && doc.boxes[boxId]) {
+            doc = updateBox(doc, boxId, { text });
+          }
+          uiState = { ...uiState, editingBoxId: null };
+          scene.render(doc, uiState);
+        },
+        onCreateBox(coords) {
+          pushEvent('onCreateBox', coords);
+          doc = createBox(doc, {
+            x: coords.x,
+            y: coords.y,
+            z: coords.z,
+            text: `Box ${Object.keys(doc.boxes).length + 1}`,
+          });
+          const ids = Object.keys(doc.boxes);
+          const newId = ids[ids.length - 1];
+          uiState = {
+            ...uiState,
+            activeTool: 'select',
+            selectedBoxIds: [newId],
+            selectedConnectorId: null,
+          };
+          scene.render(doc, uiState);
+        },
+        onCreateConnector(sourceId, targetId) {
+          pushEvent('onCreateConnector', { sourceId, targetId });
+          doc = createConnector(doc, { sourceId, targetId });
+          const ids = Object.keys(doc.connectors);
+          const newId = ids[ids.length - 1];
+          uiState = {
+            ...uiState,
+            activeTool: 'select',
+            connectSourceId: null,
+            selectedBoxIds: [],
+            selectedConnectorId: newId,
+          };
+          scene.render(doc, uiState);
+        },
+        onDelete({ boxIds = [], connectorId = null }) {
+          pushEvent('onDelete', { boxIds, connectorId });
+          for (const id of boxIds) {
+            if (doc.boxes[id]) {
+              doc = deleteBox(doc, id);
+            }
+          }
+          if (connectorId && doc.connectors[connectorId]) {
+            doc = deleteConnector(doc, connectorId);
+          }
+          uiState = {
+            ...uiState,
+            selectedBoxIds: [],
+            selectedConnectorId: null,
+          };
+          scene.render(doc, uiState);
+        },
+        onModeReady(info) {
+          pushEvent('onModeReady', info);
+          window.__harness3dReadyInfo = info;
+          window.__harness3dReady = true;
+        },
+      });
+
+      scene.render(doc, uiState);
+
+      window.__harness3d = {
+        scene,
+        getDoc: () => doc,
+        setDoc: (nextDoc) => {
+          doc = nextDoc;
+          scene.render(doc, uiState);
+        },
+        getUiState: () => uiState,
+        setUiState: (patch) => {
+          uiState = { ...uiState, ...patch };
+          scene.render(doc, uiState);
+        },
+        setTool: (tool) => {
+          uiState = {
+            ...uiState,
+            activeTool: tool,
+            connectSourceId: null,
+          };
+          scene.render(doc, uiState);
+        },
+        setCollidingBoxIds: (ids) => {
+          uiState = { ...uiState, collidingBoxIds: [...ids] };
+          scene.render(doc, uiState);
+        },
+        getEvents: () => [...events],
+        resetEvents: () => {
+          events.length = 0;
+        },
+        destroy: () => {
+          scene.destroy();
+        },
+      };
+    </script>
+  </body>
+</html>
