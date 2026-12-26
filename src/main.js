@@ -3,6 +3,8 @@ import {
   BOX_MIN_HEIGHT,
   BOX_MIN_WIDTH,
   DEFAULT_BOX,
+  DEFAULT_SNAP,
+  SCHEMA_VERSION,
   VALID_MODES,
   VALID_PLANES,
   cloneValue,
@@ -17,6 +19,7 @@ import {
   set2DPosition,
   updateBox,
   updateConnector,
+  updateSnapSettings,
 } from './core/model.js';
 import { createHistory } from './core/history.js';
 import { convert2DTo3D } from './core/transforms.js';
@@ -37,7 +40,7 @@ function isPlainObject(val) {
 }
 
 /**
- * Parses and validates an imported or restored MindMapDocument v1.
+ * Parses and validates an imported or restored MindMapDocument (v1 auto-migrated to v2).
  * Structurally valid documents with sub-minimum finite box dimensions are
  * clamped to BOX_MIN_*; malformed JSON or invalid schemas throw an Error.
  */
@@ -49,7 +52,7 @@ export function safeImportDocument(input) {
   if (!isPlainObject(parsed)) {
     throw new Error('Document must be a JSON object.');
   }
-  if (parsed.version !== 1) {
+  if (parsed.version !== 1 && parsed.version !== SCHEMA_VERSION) {
     throw new Error(`Unsupported document version "${parsed.version}".`);
   }
   if (!VALID_MODES.includes(parsed.mode)) {
@@ -232,6 +235,7 @@ export function createApp() {
       canUndo: history.canUndo(),
       canRedo: history.canRedo(),
       hasSelection: uiState.selectedBoxIds.length > 0 || Boolean(uiState.selectedConnectorId),
+      snap: doc.snap || DEFAULT_SNAP,
     });
     inspector.render(doc, uiState);
 
@@ -437,7 +441,8 @@ export function createApp() {
     uiState.connectSourceId = null;
     uiState.editingBoxId = null;
     hideCollisionModal({ render: false });
-    commitDocument(prevDoc, { pushHistory: false, persist: true });
+    const restored = { ...prevDoc, snap: cloneValue(doc.snap || DEFAULT_SNAP) };
+    commitDocument(restored, { pushHistory: false, persist: true });
   }
 
   function handleRedo() {
@@ -447,6 +452,13 @@ export function createApp() {
     uiState.connectSourceId = null;
     uiState.editingBoxId = null;
     hideCollisionModal({ render: false });
+    const restored = { ...nextDoc, snap: cloneValue(doc.snap || DEFAULT_SNAP) };
+    commitDocument(restored, { pushHistory: false, persist: true });
+  }
+
+  function handleSnapChange(patch) {
+    if (!isPlainObject(patch)) return;
+    const nextDoc = updateSnapSettings(doc, patch);
     commitDocument(nextDoc, { pushHistory: false, persist: true });
   }
 
@@ -523,6 +535,7 @@ export function createApp() {
       mode: doc.mode,
       activePlane: nextPlane,
       planeOffset: doc.planeOffset,
+      snap: doc.snap || DEFAULT_SNAP,
       boxes: nextBoxes,
       connectors: doc.connectors,
     });
@@ -636,6 +649,7 @@ export function createApp() {
     onUndo: handleUndo,
     onRedo: handleRedo,
     onFit: handleFit,
+    onSnapChange: handleSnapChange,
     onLoadSample: handleLoadSample,
     onExportJson: handleExportJson,
     onImportJsonFile: (text) => handleImportJsonText(text),

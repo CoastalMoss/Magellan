@@ -180,10 +180,15 @@ def assert_relative_layout_preserved(
 
 def assert_valid_v1_schema(doc: dict[str, Any]) -> None:
     assert isinstance(doc, dict), "Exported document must be a JSON object"
-    assert doc.get("version") == 1, f"Expected version 1, got {doc.get('version')!r}"
+    assert doc.get("version") == 2, f"Expected version 2, got {doc.get('version')!r}"
     assert doc.get("mode") in ("2d", "3d"), f"Unexpected mode: {doc.get('mode')!r}"
     assert doc.get("activePlane") in ("xy", "xz", "yz"), f"Unexpected activePlane: {doc.get('activePlane')!r}"
     assert isinstance(doc.get("planeOffset"), (int, float)) and math.isfinite(doc["planeOffset"])
+    snap = doc.get("snap")
+    assert isinstance(snap, dict), f"Expected snap object, got {snap!r}"
+    assert isinstance(snap.get("grid"), bool)
+    assert isinstance(snap.get("guides"), bool)
+    assert isinstance(snap.get("gridSize"), (int, float)) and math.isfinite(snap["gridSize"]) and snap["gridSize"] > 0
     assert isinstance(doc.get("boxes"), dict)
     assert isinstance(doc.get("connectors"), dict)
 

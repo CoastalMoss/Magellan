@@ -1,7 +1,13 @@
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export const VALID_MODES = Object.freeze(['2d', '3d']);
 export const VALID_PLANES = Object.freeze(['xy', 'xz', 'yz']);
+export const VALID_GRID_SIZES = Object.freeze([10, 20, 40]);
+export const DEFAULT_SNAP = Object.freeze({
+  grid: true,
+  guides: true,
+  gridSize: 20,
+});
 export const VALID_SHAPES = Object.freeze([
   'rounded',
   'rect',
@@ -159,6 +165,42 @@ export function validateConnector(connector, boxes = null) {
   return true;
 }
 
+export function validateSnap(snap) {
+  if (!isPlainObject(snap)) {
+    throw new Error('Document snap settings must be a plain object.');
+  }
+  if (typeof snap.grid !== 'boolean') {
+    throw new Error('Document snap.grid must be a boolean.');
+  }
+  if (typeof snap.guides !== 'boolean') {
+    throw new Error('Document snap.guides must be a boolean.');
+  }
+  if (typeof snap.gridSize !== 'number' || !Number.isFinite(snap.gridSize) || snap.gridSize <= 0) {
+    throw new Error('Document snap.gridSize must be a positive finite number.');
+  }
+  return true;
+}
+
+export function migrateDocument(input) {
+  if (!isPlainObject(input)) {
+    throw new Error('Document must be a plain object.');
+  }
+  const cloned = cloneValue(input);
+  if (cloned.version === 1) {
+    cloned.version = SCHEMA_VERSION;
+    if (cloned.snap === undefined) {
+      cloned.snap = cloneValue(DEFAULT_SNAP);
+    } else if (isPlainObject(cloned.snap)) {
+      cloned.snap = cloneValue({ ...DEFAULT_SNAP, ...cloned.snap });
+    }
+    return cloned;
+  }
+  if (cloned.version === SCHEMA_VERSION) {
+    return cloned;
+  }
+  throw new Error(`Unsupported document version "${cloned.version}". Expected ${SCHEMA_VERSION}.`);
+}
+
 export function validateDocument(doc) {
   if (!isPlainObject(doc)) {
     throw new Error('Document must be a plain object.');
@@ -175,6 +217,7 @@ export function validateDocument(doc) {
   if (typeof doc.planeOffset !== 'number' || !Number.isFinite(doc.planeOffset)) {
     throw new Error('Document planeOffset must be a finite number.');
   }
+  validateSnap(doc.snap);
   if (!isPlainObject(doc.boxes)) {
     throw new Error('Document boxes must be a plain object map.');
   }
@@ -200,6 +243,7 @@ export function createDocument({
   mode = '2d',
   activePlane = 'xy',
   planeOffset = 0,
+  snap = DEFAULT_SNAP,
   boxes = {},
   connectors = {},
 } = {}) {
@@ -209,16 +253,34 @@ export function createDocument({
   if (!isPlainObject(connectors)) {
     throw new Error('connectors must be a plain object.');
   }
+  const normalizedSnap = isPlainObject(snap)
+    ? cloneValue({ ...DEFAULT_SNAP, ...snap })
+    : cloneValue(snap);
   const doc = {
     version: SCHEMA_VERSION,
     mode,
     activePlane,
     planeOffset: normalizeZero(planeOffset),
+    snap: normalizedSnap,
     boxes: cloneValue(boxes),
     connectors: cloneValue(connectors),
   };
   validateDocument(doc);
   return doc;
+}
+
+export function updateSnapSettings(doc, patch) {
+  validateDocument(doc);
+  if (!isPlainObject(patch)) {
+    throw new Error('Snap settings patch must be a plain object.');
+  }
+  const nextDoc = cloneDocument(doc);
+  nextDoc.snap = cloneValue({
+    ...nextDoc.snap,
+    ...cloneValue(patch),
+  });
+  validateDocument(nextDoc);
+  return nextDoc;
 }
 
 export function createBox(doc, boxInput = {}) {
@@ -416,7 +478,7 @@ export function importDocument(input) {
   } else {
     throw new Error('importDocument expects a JSON string or plain object.');
   }
-  const cloned = cloneValue(parsed);
-  validateDocument(cloned);
-  return cloned;
+  const migrated = migrateDocument(parsed);
+  validateDocument(migrated);
+  return migrated;
 }

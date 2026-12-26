@@ -39,6 +39,41 @@
 
         <div class="toolbar-divider" aria-hidden="true"></div>
 
+        <div class="toolbar-group" aria-label="Snap and guides">
+          <button
+            type="button"
+            class="btn is-active"
+            data-testid="toggle-snap-grid"
+            aria-pressed="true"
+            title="Snap to Grid (hold Alt while dragging to bypass)"
+          >
+            Grid
+          </button>
+          <button
+            type="button"
+            class="btn is-active"
+            data-testid="toggle-smart-guides"
+            aria-pressed="true"
+            title="Smart Alignment &amp; Spacing Guides (hold Alt while dragging to bypass)"
+          >
+            Guides
+          </button>
+          <label class="toolbar-label">
+            <span>Step</span>
+            <select
+              class="toolbar-select"
+              data-testid="select-grid-size"
+              aria-label="Grid size"
+            >
+              <option value="10">10 px</option>
+              <option value="20" selected>20 px</option>
+              <option value="40">40 px</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="toolbar-divider" aria-hidden="true"></div>
+
         <div class="toolbar-group" aria-label="Sample maps and JSON IO">
           <select class="toolbar-select toolbar-select-sample" data-testid="select-sample-map" aria-label="Sample map"></select>
           <button type="button" class="btn" data-testid="btn-load-sample">Load Sample</button>

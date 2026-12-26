@@ -387,7 +387,8 @@ def test_f11_z_depth_drag_via_handle_and_shift_drag(page_3d: Page) -> None:
 
     assert _cam_state(page_3d) == cam_before
     box_after_handle = page_3d.evaluate("() => window.__harness3d.getDoc().boxes.zbox")
-    assert abs(box_after_handle["z"]) > 20
+    assert abs(box_after_handle["z"]) >= 20
+    assert box_after_handle["z"] % 20 == 0
     assert box_after_handle["x"] == 0 and box_after_handle["y"] == 0
 
     # 2. Shift+drag on box in Front XY view (head-on fallback; must NOT pan OrbitControls!)
@@ -407,7 +408,8 @@ def test_f11_z_depth_drag_via_handle_and_shift_drag(page_3d: Page) -> None:
 
     assert _cam_state(page_3d) == cam_front_before
     box_after_shift = page_3d.evaluate("() => window.__harness3d.getDoc().boxes.zbox")
-    assert box_after_shift["z"] > z_before + 20
+    assert box_after_shift["z"] >= z_before + 20
+    assert box_after_shift["z"] % 20 == 0
     assert box_after_shift["x"] == 0 and box_after_shift["y"] == 0
 
 
@@ -425,13 +427,23 @@ def test_f11_resize_handle_drag(page_3d: Page) -> None:
 
     page_3d.mouse.move(rh["x"], rh["y"])
     page_3d.mouse.down()
-    page_3d.mouse.move(rh["x"] + 60, rh["y"] - 40, steps=8)
+    page_3d.mouse.move(rh["x"] + 80, rh["y"] - 80, steps=8)
     page_3d.mouse.up()
     _wait_frames(page_3d)
 
     box = page_3d.evaluate("() => window.__harness3d.getDoc().boxes.rbox")
     assert box["width"] > 170
     assert box["height"] > 80
+    # Opposite-corner anchoring: dragging top-right (+1, +1) keeps bottom-left (-80, -36) fixed
+    left_edge = box["x"] - box["width"] / 2
+    bottom_edge = box["y"] - box["height"] / 2
+    assert abs(left_edge - (-80.0)) < 1e-2
+    assert abs(bottom_edge - (-36.0)) < 1e-2
+    # Dragged right & top edges snap to default 20px grid
+    right_edge = box["x"] + box["width"] / 2
+    top_edge = box["y"] + box["height"] / 2
+    assert abs(right_edge % 20) < 1e-2 or abs((right_edge % 20) - 20) < 1e-2
+    assert abs(top_edge % 20) < 1e-2 or abs((top_edge % 20) - 20) < 1e-2
 
 
 def test_f11_inline_text_edit_commit_multiline_and_cancel(page_3d: Page) -> None:

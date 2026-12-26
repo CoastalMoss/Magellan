@@ -714,7 +714,7 @@ def test_t2_e10_03_corrupt_localstorage_boots_cleanly(app: AppDriver) -> None:
     assert not app.errors["pageerror"]
     assert app.mode() in ("2d", "3d")
     doc = app.export_doc()
-    assert doc["version"] == 1
+    assert doc["version"] == 2
 
 
 def test_t2_e10_04_json_roundtrip_idempotency(app: AppDriver) -> None:

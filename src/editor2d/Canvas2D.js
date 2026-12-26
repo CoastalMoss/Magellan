@@ -1,11 +1,20 @@
 import {
   BOX_MIN_HEIGHT,
   BOX_MIN_WIDTH,
+  DEFAULT_SNAP,
   get2DPosition,
   normalizeZero,
   set2DPosition,
 } from '../core/model.js';
 import { computeAllConnectors2D } from '../core/connectors.js';
+import {
+  DEFAULT_SNAP_THRESHOLD_PX,
+  getBoxRect2D,
+  getGroupBounds,
+  makeRect,
+  snapMoveRect,
+  snapResizeRect,
+} from '../core/snapping.js';
 import { TextEditOverlay } from './TextEditOverlay.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -234,6 +243,8 @@ export class Canvas2D {
     this._viewportInitialized = false;
     this._spacePressed = false;
     this._interaction = null;
+    this._activeGuides = [];
+    this._lastGridSize = DEFAULT_SNAP.gridSize;
     this._destroyed = false;
 
     this._buildDom();
@@ -268,8 +279,17 @@ export class Canvas2D {
     this.htmlLayer = document.createElement('div');
     this.htmlLayer.className = 'canvas2d-html-layer';
 
+    this.guidesSvgEl = createSvgEl('svg', {
+      class: 'canvas2d-guides-svg',
+      'data-testid': 'canvas2d-guides',
+      'aria-hidden': 'true',
+    });
+    this.guidesLayer = createSvgEl('g', { class: 'guides-layer' });
+    this.guidesSvgEl.appendChild(this.guidesLayer);
+
     this.containerEl.appendChild(this.svgEl);
     this.containerEl.appendChild(this.htmlLayer);
+    this.containerEl.appendChild(this.guidesSvgEl);
 
     this.textOverlay = new TextEditOverlay(this.containerEl, {
       onCommit: (boxId, newText) => {
@@ -365,17 +385,26 @@ export class Canvas2D {
     this.svgWorld.setAttribute('transform', `translate(${panX}, ${panY}) scale(${zoom})`);
     this.htmlLayer.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
     this._updateGridBackground();
+    this._renderGuides();
     this._syncTextOverlayPosition();
+  }
+
+  _getSnapSettings() {
+    const s = this.doc?.snap;
+    return {
+      grid: s ? s.grid !== false : DEFAULT_SNAP.grid,
+      guides: s ? s.guides !== false : DEFAULT_SNAP.guides,
+      gridSize: Number.isFinite(s?.gridSize) && s.gridSize > 0 ? s.gridSize : DEFAULT_SNAP.gridSize,
+    };
   }
 
   _updateGridBackground() {
     const { panX, panY, zoom } = this.viewport;
-    let minorStep = 20;
-    while (minorStep * zoom < 12) {
+    const baseStep = this._getSnapSettings().gridSize;
+    this._lastGridSize = baseStep;
+    let minorStep = baseStep;
+    while (minorStep * zoom < 10) {
       minorStep *= 2;
-    }
-    while (minorStep * zoom > 64) {
-      minorStep /= 2;
     }
     const minorPx = Math.max(8, minorStep * zoom);
     const majorPx = minorPx * 5;
@@ -393,6 +422,172 @@ export class Canvas2D {
       `${minorPx}px ${minorPx}px`,
     ].join(', ');
     this.containerEl.style.backgroundPosition = `${panX}px ${panY}px`;
+  }
+
+  _clearGuides() {
+    if (this._activeGuides.length === 0 && (!this.guidesLayer || this.guidesLayer.childNodes.length === 0)) {
+      return;
+    }
+    this._activeGuides = [];
+    if (this.guidesLayer) {
+      this.guidesLayer.innerHTML = '';
+    }
+  }
+
+  _renderGuides() {
+    if (!this.guidesLayer) return;
+    this.guidesLayer.innerHTML = '';
+    if (!this._activeGuides || this._activeGuides.length === 0) return;
+
+    const tick = 4;
+    const cap = 5;
+
+    for (const g of this._activeGuides) {
+      if (g.kind === 'alignment') {
+        const isVertical = g.axis === 'u';
+        const p1 = isVertical
+          ? this.worldToScreen(g.value, g.start)
+          : this.worldToScreen(g.start, g.value);
+        const p2 = isVertical
+          ? this.worldToScreen(g.value, g.end)
+          : this.worldToScreen(g.end, g.value);
+
+        const group = createSvgEl('g', {
+          class: `smart-guide smart-guide-${isVertical ? 'v' : 'h'}`,
+          'data-guide-kind': 'alignment',
+          'data-guide-axis': g.axis,
+          'data-guide-value': String(g.value),
+        });
+
+        const lineAttrs = {
+          class: `smart-guide-line${g.anchorType === 'center' ? ' is-center' : ''}`,
+          x1: p1.sx.toFixed(1),
+          y1: p1.sy.toFixed(1),
+          x2: p2.sx.toFixed(1),
+          y2: p2.sy.toFixed(1),
+          'stroke-width': '1',
+        };
+        if (g.anchorType === 'center') {
+          lineAttrs['stroke-dasharray'] = '4 3';
+        }
+        group.appendChild(createSvgEl('line', lineAttrs));
+
+        // End cross ticks
+        for (const pt of [p1, p2]) {
+          group.appendChild(
+            createSvgEl('line', {
+              class: 'smart-guide-tick',
+              x1: (pt.sx - tick).toFixed(1),
+              y1: (pt.sy - tick).toFixed(1),
+              x2: (pt.sx + tick).toFixed(1),
+              y2: (pt.sy + tick).toFixed(1),
+              'stroke-width': '1',
+            })
+          );
+          group.appendChild(
+            createSvgEl('line', {
+              class: 'smart-guide-tick',
+              x1: (pt.sx - tick).toFixed(1),
+              y1: (pt.sy + tick).toFixed(1),
+              x2: (pt.sx + tick).toFixed(1),
+              y2: (pt.sy - tick).toFixed(1),
+              'stroke-width': '1',
+            })
+          );
+        }
+
+        this.guidesLayer.appendChild(group);
+      } else if (g.kind === 'spacing') {
+        const isHorizontal = g.axis === 'u';
+        const label = `${Math.round(g.gap)} px`;
+
+        const group = createSvgEl('g', {
+          class: 'spacing-guide',
+          'data-guide-kind': 'spacing',
+          'data-guide-axis': g.axis,
+          'data-guide-gap': String(Math.round(g.gap)),
+        });
+
+        for (const seg of g.segments || []) {
+          const p1 = isHorizontal
+            ? this.worldToScreen(seg.start, seg.cross)
+            : this.worldToScreen(seg.cross, seg.start);
+          const p2 = isHorizontal
+            ? this.worldToScreen(seg.end, seg.cross)
+            : this.worldToScreen(seg.cross, seg.end);
+
+          group.appendChild(
+            createSvgEl('line', {
+              class: 'spacing-guide-line',
+              x1: p1.sx.toFixed(1),
+              y1: p1.sy.toFixed(1),
+              x2: p2.sx.toFixed(1),
+              y2: p2.sy.toFixed(1),
+              'stroke-width': '1.25',
+            })
+          );
+
+          if (isHorizontal) {
+            for (const pt of [p1, p2]) {
+              group.appendChild(
+                createSvgEl('line', {
+                  class: 'spacing-guide-cap',
+                  x1: pt.sx.toFixed(1),
+                  y1: (pt.sy - cap).toFixed(1),
+                  x2: pt.sx.toFixed(1),
+                  y2: (pt.sy + cap).toFixed(1),
+                  'stroke-width': '1.25',
+                })
+              );
+            }
+          } else {
+            for (const pt of [p1, p2]) {
+              group.appendChild(
+                createSvgEl('line', {
+                  class: 'spacing-guide-cap',
+                  x1: (pt.sx - cap).toFixed(1),
+                  y1: pt.sy.toFixed(1),
+                  x2: (pt.sx + cap).toFixed(1),
+                  y2: pt.sy.toFixed(1),
+                  'stroke-width': '1.25',
+                })
+              );
+            }
+          }
+
+          const midX = (p1.sx + p2.sx) / 2;
+          const midY = (p1.sy + p2.sy) / 2;
+          const badgeW = Math.max(30, label.length * 6.2 + 10);
+          const badgeH = 17;
+
+          group.appendChild(
+            createSvgEl('rect', {
+              class: 'spacing-guide-badge-bg',
+              x: (midX - badgeW / 2).toFixed(1),
+              y: (midY - badgeH / 2).toFixed(1),
+              width: badgeW.toFixed(1),
+              height: String(badgeH),
+              rx: '4',
+              ry: '4',
+              'stroke-width': '1',
+            })
+          );
+
+          const textEl = createSvgEl('text', {
+            class: 'spacing-guide-badge-text',
+            x: midX.toFixed(1),
+            y: midY.toFixed(1),
+            'font-size': '10.5',
+            'text-anchor': 'middle',
+            'dominant-baseline': 'central',
+          });
+          textEl.textContent = label;
+          group.appendChild(textEl);
+        }
+
+        this.guidesLayer.appendChild(group);
+      }
+    }
   }
 
   _syncTextOverlayPosition() {
@@ -450,6 +645,14 @@ export class Canvas2D {
     if (!this.uiState.connectSourceId) {
       this.connectPreviewPath.hidden = true;
       this.connectPreviewPath.setAttribute('hidden', 'hidden');
+    }
+
+    if (this._getSnapSettings().gridSize !== this._lastGridSize) {
+      this._updateGridBackground();
+    }
+
+    if (!this._interaction || (this._interaction.type !== 'drag-box' && this._interaction.type !== 'resize-box')) {
+      this._clearGuides();
     }
 
     this._renderConnectors();
@@ -891,16 +1094,9 @@ export class Canvas2D {
         return;
       }
       act.moved = true;
-      const du = dxScreen / this.viewport.zoom;
-      const dv = dyScreen / this.viewport.zoom;
-      const plane = this.doc.activePlane || 'xy';
-      const updates = [];
-      for (const [id, init] of Object.entries(act.initialBoxes)) {
-        const movedBox = set2DPosition(init.box, init.u + du, init.v + dv, plane);
-        updates.push({ id, x: movedBox.x, y: movedBox.y, z: movedBox.z });
-      }
-      act.lastUpdates = updates;
-      this.callbacks.onMoveBox?.(updates, { commit: false });
+      act.lastClientX = e.clientX;
+      act.lastClientY = e.clientY;
+      this._applyDragBoxMove(act, e.clientX, e.clientY, e.altKey);
       return;
     }
 
@@ -909,43 +1105,117 @@ export class Canvas2D {
         return;
       }
       act.moved = true;
-      const du = dxScreen / this.viewport.zoom;
-      const dv = dyScreen / this.viewport.zoom;
-      const plane = this.doc.activePlane || 'xy';
-
-      let left = act.origU - act.origW / 2;
-      let right = act.origU + act.origW / 2;
-      let top = act.origV - act.origH / 2;
-      let bottom = act.origV + act.origH / 2;
-
-      if (act.dir.includes('w')) {
-        left = Math.min(left + du, right - BOX_MIN_WIDTH);
-      }
-      if (act.dir.includes('e')) {
-        right = Math.max(right + du, left + BOX_MIN_WIDTH);
-      }
-      if (act.dir.includes('n')) {
-        top = Math.min(top + dv, bottom - BOX_MIN_HEIGHT);
-      }
-      if (act.dir.includes('s')) {
-        bottom = Math.max(bottom + dv, top + BOX_MIN_HEIGHT);
-      }
-
-      const width = normalizeZero(right - left);
-      const height = normalizeZero(bottom - top);
-      const newU = (left + right) / 2;
-      const newV = (top + bottom) / 2;
-      const movedBox = set2DPosition(act.origBox, newU, newV, plane);
-      const patch = {
-        x: movedBox.x,
-        y: movedBox.y,
-        z: movedBox.z,
-        width,
-        height,
-      };
-      act.lastPatch = patch;
-      this.callbacks.onResizeBox?.(act.boxId, patch, { commit: false });
+      act.lastClientX = e.clientX;
+      act.lastClientY = e.clientY;
+      this._applyResizeBoxMove(act, e.clientX, e.clientY, e.altKey);
     }
+  }
+
+  _applyDragBoxMove(act, clientX, clientY, altKey) {
+    const dxScreen = clientX - act.startClientX;
+    const dyScreen = clientY - act.startClientY;
+    const rawDu = dxScreen / this.viewport.zoom;
+    const rawDv = dyScreen / this.viewport.zoom;
+    const plane = this.doc.activePlane || 'xy';
+
+    const movingIds = new Set(Object.keys(act.initialBoxes));
+    const movingRects = Object.entries(act.initialBoxes).map(([id, init]) =>
+      makeRect(id, init.u + rawDu, init.v + rawDv, init.box.width, init.box.height)
+    );
+    const groupRect = getGroupBounds(movingRects);
+    const otherRects = Object.values(this.doc.boxes)
+      .filter((b) => !movingIds.has(b.id))
+      .map((b) => getBoxRect2D(b, plane));
+
+    const snap = this._getSnapSettings();
+    const threshold = DEFAULT_SNAP_THRESHOLD_PX / this.viewport.zoom;
+    const snapRes = snapMoveRect(groupRect, otherRects, {
+      snapGrid: snap.grid,
+      snapGuides: snap.guides,
+      gridSize: snap.gridSize,
+      threshold,
+      bypass: Boolean(altKey),
+    });
+
+    const finalDu = rawDu + snapRes.du;
+    const finalDv = rawDv + snapRes.dv;
+    const updates = [];
+    for (const [id, init] of Object.entries(act.initialBoxes)) {
+      const movedBox = set2DPosition(init.box, init.u + finalDu, init.v + finalDv, plane);
+      updates.push({ id, x: movedBox.x, y: movedBox.y, z: movedBox.z });
+    }
+    act.lastUpdates = updates;
+    this._activeGuides = snapRes.guides;
+    this._renderGuides();
+    this.callbacks.onMoveBox?.(updates, { commit: false });
+  }
+
+  _applyResizeBoxMove(act, clientX, clientY, altKey) {
+    const dxScreen = clientX - act.startClientX;
+    const dyScreen = clientY - act.startClientY;
+    const du = dxScreen / this.viewport.zoom;
+    const dv = dyScreen / this.viewport.zoom;
+    const plane = this.doc.activePlane || 'xy';
+
+    let left = act.origU - act.origW / 2;
+    let right = act.origU + act.origW / 2;
+    let top = act.origV - act.origH / 2;
+    let bottom = act.origV + act.origH / 2;
+
+    const activeEdges = {
+      minU: act.dir.includes('w'),
+      maxU: act.dir.includes('e'),
+      minV: act.dir.includes('n'),
+      maxV: act.dir.includes('s'),
+    };
+
+    if (activeEdges.minU) {
+      left = Math.min(left + du, right - BOX_MIN_WIDTH);
+    }
+    if (activeEdges.maxU) {
+      right = Math.max(right + du, left + BOX_MIN_WIDTH);
+    }
+    if (activeEdges.minV) {
+      top = Math.min(top + dv, bottom - BOX_MIN_HEIGHT);
+    }
+    if (activeEdges.maxV) {
+      bottom = Math.max(bottom + dv, top + BOX_MIN_HEIGHT);
+    }
+
+    const otherRects = Object.values(this.doc.boxes)
+      .filter((b) => b.id !== act.boxId)
+      .map((b) => getBoxRect2D(b, plane));
+
+    const snap = this._getSnapSettings();
+    const threshold = DEFAULT_SNAP_THRESHOLD_PX / this.viewport.zoom;
+    const snapRes = snapResizeRect(
+      { minU: left, maxU: right, minV: top, maxV: bottom },
+      activeEdges,
+      otherRects,
+      {
+        id: act.boxId,
+        minWidth: BOX_MIN_WIDTH,
+        minHeight: BOX_MIN_HEIGHT,
+        snapGrid: snap.grid,
+        snapGuides: snap.guides,
+        gridSize: snap.gridSize,
+        threshold,
+        bypass: Boolean(altKey),
+      }
+    );
+
+    const movedBox = set2DPosition(act.origBox, snapRes.centerU, snapRes.centerV, plane);
+    const patch = {
+      x: movedBox.x,
+      y: movedBox.y,
+      z: movedBox.z,
+      width: snapRes.width,
+      height: snapRes.height,
+    };
+    act.lastPatch = patch;
+    this._activeGuides = snapRes.guides;
+    this._renderGuides();
+    this.callbacks.onResizeBox?.(act.boxId, patch, { commit: false });
   }
 
   _handlePointerUp(e) {
@@ -974,6 +1244,7 @@ export class Canvas2D {
     }
 
     if (act.type === 'drag-box') {
+      this._clearGuides();
       if (act.moved && act.lastUpdates) {
         this.callbacks.onMoveBox?.(act.lastUpdates, { commit: true });
       } else if (!act.moved && act.collapseOnUp) {
@@ -983,6 +1254,7 @@ export class Canvas2D {
     }
 
     if (act.type === 'resize-box') {
+      this._clearGuides();
       if (act.moved && act.lastPatch) {
         this.callbacks.onResizeBox?.(act.boxId, act.lastPatch, { commit: true });
       }
@@ -1039,9 +1311,21 @@ export class Canvas2D {
       this.containerEl.classList.add('is-space-pressed');
     }
 
+    if (e.key === 'Alt' && this._interaction && this._interaction.moved) {
+      e.preventDefault();
+      const act = this._interaction;
+      if (act.type === 'drag-box' && act.lastClientX !== undefined) {
+        this._applyDragBoxMove(act, act.lastClientX, act.lastClientY, true);
+      } else if (act.type === 'resize-box' && act.lastClientX !== undefined) {
+        this._applyResizeBoxMove(act, act.lastClientX, act.lastClientY, true);
+      }
+      return;
+    }
+
     if (e.key === 'Escape' && this._interaction) {
       const act = this._interaction;
       this._interaction = null;
+      this._clearGuides();
       if (act.type === 'pan') {
         this.containerEl.classList.remove('is-panning');
         this.viewport.panX = act.origPanX;
@@ -1091,6 +1375,14 @@ export class Canvas2D {
     if (e.code === 'Space') {
       this._spacePressed = false;
       this.containerEl.classList.remove('is-space-pressed');
+    }
+    if (e.key === 'Alt' && this._interaction && this._interaction.moved) {
+      const act = this._interaction;
+      if (act.type === 'drag-box' && act.lastClientX !== undefined) {
+        this._applyDragBoxMove(act, act.lastClientX, act.lastClientY, false);
+      } else if (act.type === 'resize-box' && act.lastClientX !== undefined) {
+        this._applyResizeBoxMove(act, act.lastClientX, act.lastClientY, false);
+      }
     }
   }
 

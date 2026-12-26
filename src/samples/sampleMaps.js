@@ -1,4 +1,4 @@
-import { cloneDocument } from '../core/model.js';
+import { importDocument } from '../core/model.js';
 
 export const SAMPLE_MAP_META = Object.freeze(
   [
@@ -3919,5 +3919,5 @@ export function getSampleMap(id) {
   if (typeof id !== 'string' || !Object.prototype.hasOwnProperty.call(SAMPLE_MAPS, id)) {
     throw new Error(`Unknown sample map "${id}".`);
   }
-  return cloneDocument(SAMPLE_MAPS[id]);
+  return importDocument(SAMPLE_MAPS[id]);
 }

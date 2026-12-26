@@ -138,7 +138,7 @@ def test_export_import_roundtrip_and_validation_errors(js_page) -> None:
         const errors = [];
         const cases = [
             () => m.importDocument('{bad json'),
-            () => m.importDocument({ ...doc, version: 2 }),
+            () => m.importDocument({ ...doc, version: 3 }),
             () => m.importDocument({ ...doc, mode: '4d' }),
             () => m.createBox(doc, { id: 'note' }),
             () => m.createBox(doc, { id: 'small', width: 20 }),

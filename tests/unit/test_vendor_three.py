@@ -56,7 +56,7 @@ def test_vendored_three_and_orbit_controls_import_and_webgl(js_page) -> None:
 def test_core_modules_have_no_dom_or_three_dependencies(js_page, project_root: Path) -> None:
     core_dir = project_root / "src" / "core"
     js_files = sorted(core_dir.glob("*.js"))
-    assert len(js_files) == 5
+    assert len(js_files) == 6
 
     forbidden_patterns = [
         re.compile(r"\bwindow\b"),
@@ -82,17 +82,20 @@ def test_core_modules_have_no_dom_or_three_dependencies(js_page, project_root: P
                 const c = await import(self.location.origin + '/src/core/connectors.js');
                 const t = await import(self.location.origin + '/src/core/transforms.js');
                 const col = await import(self.location.origin + '/src/core/collision.js');
+                const snap = await import(self.location.origin + '/src/core/snapping.js');
                 let doc = m.createDocument();
                 doc = m.createBox(doc, { id: 'w1', text: 'WorkerBox', x: 0, y: 0 });
                 const d3 = t.convert2DTo3D(doc);
                 const sq = col.attemptSquash3DTo2D(d3);
                 const hist = h.createHistory(doc);
+                const snapRes = snap.snapMoveRect(snap.makeRect('w1', 13, 27, 100, 60), []);
                 self.postMessage({
                     hasDocumentGlobal: typeof document !== 'undefined',
                     hasWindowGlobal: typeof window !== 'undefined',
                     squashOk: sq.ok,
                     histSize: hist.size,
                     hasConnectorFn: typeof c.computeAllConnectors2D === 'function',
+                    hasSnapFn: typeof snapRes.du === 'number',
                 });
             })().catch((err) => self.postMessage({ error: String(err) }));
         `;
@@ -121,3 +124,4 @@ def test_core_modules_have_no_dom_or_three_dependencies(js_page, project_root: P
     assert worker_result["squashOk"] is True
     assert worker_result["histSize"] == 1
     assert worker_result["hasConnectorFn"] is True
+    assert worker_result["hasSnapFn"] is True

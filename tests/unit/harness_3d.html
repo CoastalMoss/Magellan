@@ -63,18 +63,29 @@
           };
           scene.render(doc, uiState);
         },
-        onMoveBox(boxId, pos) {
-          pushEvent('onMoveBox', { boxId, pos });
-          doc = updateBox(doc, boxId, { x: pos.x, y: pos.y, z: pos.z });
+        onMoveBox(movesOrId, pos) {
+          pushEvent('onMoveBox', { boxId: movesOrId, pos });
+          const updates = Array.isArray(movesOrId)
+            ? movesOrId
+            : [{ id: movesOrId, x: pos.x, y: pos.y, z: pos.z }];
+          for (const item of updates) {
+            if (doc.boxes[item.id]) {
+              doc = updateBox(doc, item.id, { x: item.x, y: item.y, z: item.z });
+            }
+          }
           scene.render(doc, uiState);
         },
         onResizeBox(boxId, size) {
           pushEvent('onResizeBox', { boxId, size });
-          doc = updateBox(doc, boxId, {
+          const patch = {
             width: size.width,
             height: size.height,
             depth: size.depth,
-          });
+          };
+          if (typeof size.x === 'number') patch.x = size.x;
+          if (typeof size.y === 'number') patch.y = size.y;
+          if (typeof size.z === 'number') patch.z = size.z;
+          doc = updateBox(doc, boxId, patch);
           scene.render(doc, uiState);
         },
         onEditText(boxId, text) {

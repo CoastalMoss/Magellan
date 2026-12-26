@@ -316,8 +316,13 @@ def test_drag_move_and_all_8_resize_handles_2d(app_page) -> None:
 
     rect_after = box_loc.bounding_box()
     assert rect_after is not None
-    assert math.isclose(rect_after["x"] - rect_before["x"], 100.0, abs_tol=2.0)
-    assert math.isclose(rect_after["y"] - rect_before["y"], 60.0, abs_tol=2.0)
+    # With default 20px edge grid snapping enabled, box moves ~(+100, +60) and snaps top-left to 20px grid
+    assert math.isclose(rect_after["x"] - rect_before["x"], 100.0, abs_tol=12.0)
+    assert math.isclose(rect_after["y"] - rect_before["y"], 60.0, abs_tol=12.0)
+    moved_box = _export_doc(page)["boxes"][box_id]
+    assert math.isclose((moved_box["x"] - moved_box["width"] / 2) % 20, 0.0, abs_tol=1e-3) or math.isclose(
+        (moved_box["x"] - moved_box["width"] / 2) % 20, 20.0, abs_tol=1e-3
+    )
 
     # Verify all 8 resize handles exist and resize cleanly
     handles = ["nw", "n", "ne", "e", "se", "s", "sw", "w"]
@@ -652,7 +657,7 @@ def test_sample_map_picker_and_autosave_corrupt_recovery(app_page) -> None:
     page.wait_for_function("() => Boolean(window.__mappa3dApp)")
     _wait_frames(page, 2)
     doc = _export_doc(page)
-    assert doc["version"] == 1
+    assert doc["version"] == 2
     assert doc["mode"] == "2d"
 
 
@@ -660,7 +665,7 @@ def test_json_export_and_import_valid_malformed_and_repeat(app_page, tmp_path: P
     page, _ = app_page
     b1 = _create_box_by_tool(page, 320, 260)
     exported = _export_doc(page)
-    assert exported["version"] == 1
+    assert exported["version"] == 2
     assert b1 in exported["boxes"]
 
     # Sub-minimum dimensions in structurally valid import are clamped cleanly

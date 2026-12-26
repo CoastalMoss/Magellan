@@ -1,6 +1,20 @@
 import * as THREE from '../../vendor/three/three.module.js';
 import { OrbitControls } from '../../vendor/three/OrbitControls.js';
-import { BOX_MIN_DEPTH, BOX_MIN_HEIGHT, BOX_MIN_WIDTH, normalizeZero } from '../core/model.js';
+import {
+  BOX_MIN_DEPTH,
+  BOX_MIN_HEIGHT,
+  BOX_MIN_WIDTH,
+  DEFAULT_SNAP,
+  normalizeZero,
+} from '../core/model.js';
+import {
+  DEFAULT_SNAP_THRESHOLD_PX,
+  getBoxRect3D,
+  getGroupBounds,
+  snapDepth1D,
+  snapMoveRect,
+  snapResizeRect,
+} from '../core/snapping.js';
 import { SCENE_SCALE, BoxManager3D } from './BoxMesh3D.js';
 import { ConnectorManager3D } from './Connector3D.js';
 import { TextEditOverlay3D, computeBoxScreenBounds } from './TextEditOverlay3D.js';
@@ -27,6 +41,34 @@ function getNormalAxisKey(activePlane) {
   if (activePlane === 'xz') return 'y';
   if (activePlane === 'yz') return 'x';
   return 'z';
+}
+
+function getNormalSizeKey(activePlane) {
+  if (activePlane === 'xz') return 'height';
+  if (activePlane === 'yz') return 'width';
+  return 'depth';
+}
+
+function applyPlaneDelta3D(box, du, dv, plane) {
+  if (plane === 'xz') {
+    return {
+      x: roundCoord(box.x + du),
+      y: normalizeZero(box.y),
+      z: roundCoord(box.z + dv),
+    };
+  }
+  if (plane === 'yz') {
+    return {
+      x: normalizeZero(box.x),
+      y: roundCoord(box.y + dv),
+      z: roundCoord(box.z + du),
+    };
+  }
+  return {
+    x: roundCoord(box.x + du),
+    y: roundCoord(box.y + dv),
+    z: normalizeZero(box.z),
+  };
 }
 
 function isEditableElement(el) {
@@ -66,6 +108,7 @@ export class Interaction3D {
     this._onPointerCancel = this._handlePointerCancel.bind(this);
     this._onDblClick = this._handleDblClick.bind(this);
     this._onKeyDown = this._handleKeyDown.bind(this);
+    this._onKeyUp = this._handleKeyUp.bind(this);
 
     const { containerEl } = this.scene3d;
     containerEl.addEventListener('pointerdown', this._onPointerDown, { capture: true });
@@ -74,6 +117,26 @@ export class Interaction3D {
     window.addEventListener('pointercancel', this._onPointerCancel);
     containerEl.addEventListener('dblclick', this._onDblClick);
     window.addEventListener('keydown', this._onKeyDown);
+    window.addEventListener('keyup', this._onKeyUp);
+  }
+
+  _getSnapSettings() {
+    const s = this._getDoc()?.snap;
+    return {
+      grid: s ? s.grid !== false : DEFAULT_SNAP.grid,
+      guides: s ? s.guides !== false : DEFAULT_SNAP.guides,
+      gridSize: Number.isFinite(s?.gridSize) && s.gridSize > 0 ? s.gridSize : DEFAULT_SNAP.gridSize,
+    };
+  }
+
+  _computeWorldThresholdPx(worldPoint) {
+    const rect = this.scene3d.containerEl.getBoundingClientRect();
+    if (!rect || rect.height <= 0) return DEFAULT_SNAP_THRESHOLD_PX;
+    const camDist = Math.max(0.1, this.scene3d.camera.position.distanceTo(worldPoint));
+    const fovRad = THREE.MathUtils.degToRad(this.scene3d.camera.fov || 45);
+    const worldPerPx = (2 * camDist * Math.tan(fovRad / 2)) / rect.height;
+    const docPxPerScreenPx = worldPerPx / SCENE_SCALE;
+    return Math.max(2, DEFAULT_SNAP_THRESHOLD_PX * docPxPerScreenPx);
   }
 
   _getDoc() {
@@ -332,11 +395,22 @@ export class Interaction3D {
         ? new THREE.Vector3().subVectors(startWorld, startHit)
         : new THREE.Vector3();
 
+      const selectedIds = this._getUiState().selectedBoxIds || [];
+      const groupIds =
+        !event.shiftKey && selectedIds.length > 1 && selectedIds.includes(box.id)
+          ? selectedIds.filter((id) => Boolean(doc.boxes[id]))
+          : [box.id];
+      const initialBoxes = {};
+      for (const id of groupIds) {
+        initialBoxes[id] = { ...doc.boxes[id] };
+      }
+
       this._gesture = {
         mode: event.shiftKey ? 'z-drag-pending' : 'box-pending',
         pointerId: event.pointerId,
         boxId: box.id,
         box: { ...box },
+        initialBoxes,
         downX: event.clientX,
         downY: event.clientY,
         shiftKey: event.shiftKey,
@@ -349,6 +423,7 @@ export class Interaction3D {
         startHit,
         grabOffset,
         nextPos: { x: box.x, y: box.y, z: box.z },
+        nextUpdates: null,
         zContext: this._buildZDragContext(event.clientX, event.clientY, startWorld, normalVec),
       };
       return;
@@ -450,7 +525,14 @@ export class Interaction3D {
       startWorld,
       resizePlane,
       startHit,
-      nextSize: { width: box.width, height: box.height, depth: box.depth },
+      nextPatch: {
+        x: box.x,
+        y: box.y,
+        z: box.z,
+        width: box.width,
+        height: box.height,
+        depth: box.depth,
+      },
     };
   }
 
@@ -475,145 +557,280 @@ export class Interaction3D {
     }
 
     if (g.mode === 'plane-drag') {
-      const hit = this._rayPlaneIntersect(event.clientX, event.clientY, g.dragPlane);
-      if (!hit) return;
-      let nextWorld;
-      if (g.isGrazing) {
-        if (!g.startHit) return;
-        const delta = hit.clone().sub(g.startHit);
-        nextWorld = g.startWorld.clone().add(delta);
-      } else {
-        nextWorld = hit.clone().add(g.grabOffset);
-      }
-      const normKey = getNormalAxisKey(g.activePlane);
-      const nextPos = {
-        x: roundCoord(nextWorld.x / SCENE_SCALE),
-        y: roundCoord(nextWorld.y / SCENE_SCALE),
-        z: roundCoord(nextWorld.z / SCENE_SCALE),
-      };
-      nextPos[normKey] = normalizeZero(g.box[normKey]);
-      g.nextPos = nextPos;
-      this.scene3d._applyBoxPreviewPosition(g.boxId, nextPos);
+      g.lastClientX = event.clientX;
+      g.lastClientY = event.clientY;
+      this._applyPlaneDragMove(g, event.clientX, event.clientY, event.altKey);
       return;
     }
 
     if (g.mode === 'z-drag') {
       g.moved = true;
-      let deltaNormal = 0;
-      const zc = g.zContext;
-      if (zc.useOblique) {
-        const hitMove = this._rayPlaneIntersect(event.clientX, event.clientY, zc.obliquePlane);
-        if (hitMove) {
-          deltaNormal = hitMove.clone().sub(zc.obliqueDownHit).dot(g.normalVec);
-        }
-      } else {
-        const rect = this.scene3d.containerEl.getBoundingClientRect();
-        if (rect.height > 0) {
-          const camDist = this.scene3d.camera.position.distanceTo(g.startWorld);
-          const fovRad = THREE.MathUtils.degToRad(this.scene3d.camera.fov);
-          const worldPerPx = (2 * camDist * Math.tan(fovRad / 2)) / rect.height;
-          deltaNormal = -(event.clientY - g.downY) * worldPerPx;
-        }
-      }
-
-      const nextWorld = g.startWorld.clone().addScaledVector(g.normalVec, deltaNormal);
-      const normKey = getNormalAxisKey(g.activePlane);
-      const nextPos = {
-        x: normalizeZero(g.box.x),
-        y: normalizeZero(g.box.y),
-        z: normalizeZero(g.box.z),
-      };
-      nextPos[normKey] = roundCoord(nextWorld[normKey] / SCENE_SCALE);
-      g.nextPos = nextPos;
-      this.scene3d._applyBoxPreviewPosition(g.boxId, nextPos);
+      g.lastClientX = event.clientX;
+      g.lastClientY = event.clientY;
+      this._applyZDragMove(g, event.clientX, event.clientY, event.altKey);
       return;
     }
 
     if (g.mode === 'resize-drag') {
       if (dist >= DRAG_THRESHOLD_PX) g.moved = true;
       if (!g.moved) return;
+      g.lastClientX = event.clientX;
+      g.lastClientY = event.clientY;
+      this._applyResizeDragMove(g, event.clientX, event.clientY, event.altKey);
+    }
+  }
 
-      let newW = g.box.width;
-      let newH = g.box.height;
-      let newD = g.box.depth;
+  _applyPlaneDragMove(g, clientX, clientY, altKey) {
+    const doc = this._getDoc();
+    if (!doc) return;
+    const hit = this._rayPlaneIntersect(clientX, clientY, g.dragPlane);
+    if (!hit) return;
+    let nextWorld;
+    if (g.isGrazing) {
+      if (!g.startHit) return;
+      const delta = hit.clone().sub(g.startHit);
+      nextWorld = g.startWorld.clone().add(delta);
+    } else {
+      nextWorld = hit.clone().add(g.grabOffset);
+    }
 
-      if (g.startHit) {
-        const nowHit = this._rayPlaneIntersect(event.clientX, event.clientY, g.resizePlane);
-        if (nowHit) {
-          const dxWorld = nowHit.x - g.startHit.x;
-          const dyWorld = nowHit.y - g.startHit.y;
-          const dzWorld = nowHit.z - g.startHit.z;
-          if (g.face === 'xz') {
-            newW = Math.max(
-              BOX_MIN_WIDTH,
-              roundCoord(g.box.width + (2 * g.cornerX * dxWorld) / SCENE_SCALE)
-            );
-            newD = Math.max(
-              BOX_MIN_DEPTH,
-              roundCoord(g.box.depth + (2 * g.cornerY * dzWorld) / SCENE_SCALE)
-            );
-          } else if (g.face === 'yz') {
-            newD = Math.max(
-              BOX_MIN_DEPTH,
-              roundCoord(g.box.depth + (2 * g.cornerX * dzWorld) / SCENE_SCALE)
-            );
-            newH = Math.max(
-              BOX_MIN_HEIGHT,
-              roundCoord(g.box.height + (2 * g.cornerY * dyWorld) / SCENE_SCALE)
-            );
-          } else {
-            newW = Math.max(
-              BOX_MIN_WIDTH,
-              roundCoord(g.box.width + (2 * g.cornerX * dxWorld) / SCENE_SCALE)
-            );
-            newH = Math.max(
-              BOX_MIN_HEIGHT,
-              roundCoord(g.box.height + (2 * g.cornerY * dyWorld) / SCENE_SCALE)
-            );
-          }
-        }
-      } else {
-        const rect = this.scene3d.containerEl.getBoundingClientRect();
-        if (rect.height > 0) {
-          const camDist = this.scene3d.camera.position.distanceTo(g.startWorld);
-          const fovRad = THREE.MathUtils.degToRad(this.scene3d.camera.fov);
-          const worldPerPx = (2 * camDist * Math.tan(fovRad / 2)) / rect.height;
-          const dxWorld = (event.clientX - g.downX) * worldPerPx;
-          const dyWorld = -(event.clientY - g.downY) * worldPerPx;
-          if (g.face === 'xz') {
-            newW = Math.max(
-              BOX_MIN_WIDTH,
-              roundCoord(g.box.width + (2 * g.cornerX * dxWorld) / SCENE_SCALE)
-            );
-            newD = Math.max(
-              BOX_MIN_DEPTH,
-              roundCoord(g.box.depth - (2 * g.cornerY * dyWorld) / SCENE_SCALE)
-            );
-          } else if (g.face === 'yz') {
-            newD = Math.max(
-              BOX_MIN_DEPTH,
-              roundCoord(g.box.depth + (2 * g.cornerX * dxWorld) / SCENE_SCALE)
-            );
-            newH = Math.max(
-              BOX_MIN_HEIGHT,
-              roundCoord(g.box.height + (2 * g.cornerY * dyWorld) / SCENE_SCALE)
-            );
-          } else {
-            newW = Math.max(
-              BOX_MIN_WIDTH,
-              roundCoord(g.box.width + (2 * g.cornerX * dxWorld) / SCENE_SCALE)
-            );
-            newH = Math.max(
-              BOX_MIN_HEIGHT,
-              roundCoord(g.box.height + (2 * g.cornerY * dyWorld) / SCENE_SCALE)
-            );
-          }
+    const rawDx = nextWorld.x / SCENE_SCALE - g.box.x;
+    const rawDy = nextWorld.y / SCENE_SCALE - g.box.y;
+    const rawDz = nextWorld.z / SCENE_SCALE - g.box.z;
+    const rawDu = g.activePlane === 'yz' ? rawDz : rawDx;
+    const rawDv = g.activePlane === 'xz' ? rawDz : rawDy;
+
+    const initialMap = g.initialBoxes || { [g.boxId]: g.box };
+    const movingIds = new Set(Object.keys(initialMap));
+    const movedRects = Object.values(initialMap).map((b) => {
+      const shiftedPos = applyPlaneDelta3D(b, rawDu, rawDv, g.activePlane);
+      return getBoxRect3D({ ...b, ...shiftedPos }, g.activePlane);
+    });
+    const groupRect = getGroupBounds(movedRects);
+    const otherRects = Object.values(doc.boxes)
+      .filter((b) => !movingIds.has(b.id))
+      .map((b) => getBoxRect3D(b, g.activePlane));
+
+    const snap = this._getSnapSettings();
+    const threshold = this._computeWorldThresholdPx(nextWorld);
+    const snapRes = snapMoveRect(groupRect, otherRects, {
+      snapGrid: snap.grid,
+      snapGuides: snap.guides,
+      gridSize: snap.gridSize,
+      threshold,
+      bypass: Boolean(altKey),
+    });
+
+    const finalDu = rawDu + snapRes.du;
+    const finalDv = rawDv + snapRes.dv;
+    const updates = Object.values(initialMap).map((b) => ({
+      id: b.id,
+      ...applyPlaneDelta3D(b, finalDu, finalDv, g.activePlane),
+    }));
+
+    const primary = updates.find((u) => u.id === g.boxId) || updates[0];
+    g.nextPos = { x: primary.x, y: primary.y, z: primary.z };
+    g.nextUpdates = updates;
+
+    if (updates.length > 1) {
+      this.scene3d._applyMultiBoxPreviewPositions(updates);
+    } else {
+      this.scene3d._applyBoxPreviewPosition(g.boxId, g.nextPos);
+    }
+
+    const normKey = getNormalAxisKey(g.activePlane);
+    this.scene3d.setGuides(snapRes.guides, {
+      plane: g.activePlane,
+      planeDepth: g.box[normKey],
+      boxes: doc.boxes,
+      movingBoxId: g.boxId,
+      movingPos: g.nextPos,
+    });
+  }
+
+  _applyZDragMove(g, clientX, clientY, altKey) {
+    const doc = this._getDoc();
+    if (!doc) return;
+    let deltaNormal = 0;
+    const zc = g.zContext;
+    if (zc.useOblique) {
+      const hitMove = this._rayPlaneIntersect(clientX, clientY, zc.obliquePlane);
+      if (hitMove) {
+        deltaNormal = hitMove.clone().sub(zc.obliqueDownHit).dot(g.normalVec);
+      }
+    } else {
+      const rect = this.scene3d.containerEl.getBoundingClientRect();
+      if (rect.height > 0) {
+        const camDist = this.scene3d.camera.position.distanceTo(g.startWorld);
+        const fovRad = THREE.MathUtils.degToRad(this.scene3d.camera.fov);
+        const worldPerPx = (2 * camDist * Math.tan(fovRad / 2)) / rect.height;
+        deltaNormal = -(clientY - g.downY) * worldPerPx;
+      }
+    }
+
+    const nextWorld = g.startWorld.clone().addScaledVector(g.normalVec, deltaNormal);
+    const normKey = getNormalAxisKey(g.activePlane);
+    const normSizeKey = getNormalSizeKey(g.activePlane);
+    const rawNormal = nextWorld[normKey] / SCENE_SCALE;
+
+    const otherIntervals = Object.values(doc.boxes)
+      .filter((b) => b.id !== g.boxId)
+      .map((b) => ({
+        id: b.id,
+        center: b[normKey],
+        size: b[normSizeKey],
+      }));
+
+    const snap = this._getSnapSettings();
+    const threshold = this._computeWorldThresholdPx(nextWorld);
+    const snapRes = snapDepth1D(rawNormal, g.box[normSizeKey], otherIntervals, {
+      snapGrid: snap.grid,
+      snapGuides: snap.guides,
+      gridSize: snap.gridSize,
+      threshold,
+      bypass: Boolean(altKey),
+    });
+
+    const nextPos = {
+      x: normalizeZero(g.box.x),
+      y: normalizeZero(g.box.y),
+      z: normalizeZero(g.box.z),
+    };
+    nextPos[normKey] = roundCoord(snapRes.value);
+    g.nextPos = nextPos;
+    this.scene3d._applyBoxPreviewPosition(g.boxId, nextPos);
+    this.scene3d.setGuides(snapRes.guides, {
+      plane: g.activePlane,
+      planeDepth: nextPos[normKey],
+      boxes: doc.boxes,
+      movingBoxId: g.boxId,
+      movingPos: nextPos,
+    });
+  }
+
+  _applyResizeDragMove(g, clientX, clientY, altKey) {
+    const doc = this._getDoc();
+    if (!doc) return;
+
+    let duDoc = 0;
+    let dvDoc = 0;
+
+    if (g.startHit) {
+      const nowHit = this._rayPlaneIntersect(clientX, clientY, g.resizePlane);
+      if (nowHit) {
+        const dxWorld = nowHit.x - g.startHit.x;
+        const dyWorld = nowHit.y - g.startHit.y;
+        const dzWorld = nowHit.z - g.startHit.z;
+        if (g.face === 'xz') {
+          duDoc = dxWorld / SCENE_SCALE;
+          dvDoc = dzWorld / SCENE_SCALE;
+        } else if (g.face === 'yz') {
+          duDoc = dzWorld / SCENE_SCALE;
+          dvDoc = dyWorld / SCENE_SCALE;
+        } else {
+          duDoc = dxWorld / SCENE_SCALE;
+          dvDoc = dyWorld / SCENE_SCALE;
         }
       }
-
-      g.nextSize = { width: newW, height: newH, depth: newD };
-      this.scene3d._applyBoxPreviewSize(g.boxId, g.nextSize);
+    } else {
+      const rect = this.scene3d.containerEl.getBoundingClientRect();
+      if (rect.height > 0) {
+        const camDist = this.scene3d.camera.position.distanceTo(g.startWorld);
+        const fovRad = THREE.MathUtils.degToRad(this.scene3d.camera.fov);
+        const worldPerPx = (2 * camDist * Math.tan(fovRad / 2)) / rect.height;
+        const dxDoc = ((clientX - g.downX) * worldPerPx) / SCENE_SCALE;
+        const dyDoc = (-(clientY - g.downY) * worldPerPx) / SCENE_SCALE;
+        if (g.face === 'xz') {
+          duDoc = dxDoc;
+          dvDoc = -dyDoc;
+        } else {
+          duDoc = dxDoc;
+          dvDoc = dyDoc;
+        }
+      }
     }
+
+    // Opposite-corner anchored resize (matching 2D)
+    const origRect = getBoxRect3D(g.box, g.face);
+    const minW = g.face === 'yz' ? BOX_MIN_DEPTH : BOX_MIN_WIDTH;
+    const minH = g.face === 'xz' ? BOX_MIN_DEPTH : BOX_MIN_HEIGHT;
+
+    const activeEdges = {
+      minU: g.cornerX < 0,
+      maxU: g.cornerX > 0,
+      minV: g.cornerY < 0,
+      maxV: g.cornerY > 0,
+    };
+
+    let minU = origRect.minU;
+    let maxU = origRect.maxU;
+    let minV = origRect.minV;
+    let maxV = origRect.maxV;
+
+    if (activeEdges.minU) minU = Math.min(origRect.minU + duDoc, maxU - minW);
+    if (activeEdges.maxU) maxU = Math.max(origRect.maxU + duDoc, minU + minW);
+    if (activeEdges.minV) minV = Math.min(origRect.minV + dvDoc, maxV - minH);
+    if (activeEdges.maxV) maxV = Math.max(origRect.maxV + dvDoc, minV + minH);
+
+    const otherRects = Object.values(doc.boxes)
+      .filter((b) => b.id !== g.boxId)
+      .map((b) => getBoxRect3D(b, g.face));
+
+    const snap = this._getSnapSettings();
+    const threshold = this._computeWorldThresholdPx(g.startWorld);
+    const snapRes = snapResizeRect(
+      { minU, maxU, minV, maxV },
+      activeEdges,
+      otherRects,
+      {
+        id: g.boxId,
+        minWidth: minW,
+        minHeight: minH,
+        snapGrid: snap.grid,
+        snapGuides: snap.guides,
+        gridSize: snap.gridSize,
+        threshold,
+        bypass: Boolean(altKey),
+      }
+    );
+
+    const patch = {
+      x: normalizeZero(g.box.x),
+      y: normalizeZero(g.box.y),
+      z: normalizeZero(g.box.z),
+      width: g.box.width,
+      height: g.box.height,
+      depth: g.box.depth,
+    };
+
+    if (g.face === 'xz') {
+      patch.x = roundCoord(snapRes.centerU);
+      patch.z = roundCoord(snapRes.centerV);
+      patch.width = roundCoord(snapRes.width);
+      patch.depth = roundCoord(snapRes.height);
+    } else if (g.face === 'yz') {
+      patch.z = roundCoord(snapRes.centerU);
+      patch.y = roundCoord(snapRes.centerV);
+      patch.depth = roundCoord(snapRes.width);
+      patch.height = roundCoord(snapRes.height);
+    } else {
+      patch.x = roundCoord(snapRes.centerU);
+      patch.y = roundCoord(snapRes.centerV);
+      patch.width = roundCoord(snapRes.width);
+      patch.height = roundCoord(snapRes.height);
+    }
+
+    g.nextPatch = patch;
+    this.scene3d._applyBoxPreviewTransform(g.boxId, patch);
+
+    const faceNormKey = getNormalAxisKey(g.face);
+    this.scene3d.setGuides(snapRes.guides, {
+      plane: g.face,
+      planeDepth: g.box[faceNormKey],
+      boxes: doc.boxes,
+      movingBoxId: g.boxId,
+      movingPos: patch,
+    });
   }
 
   _handlePointerUp(event) {
@@ -703,8 +920,13 @@ export class Interaction3D {
     }
 
     if (g.mode === 'plane-drag' || g.mode === 'z-drag') {
+      this.scene3d.clearGuides();
       if (g.moved) {
-        callbacks.onMoveBox?.(g.boxId, { ...g.nextPos });
+        if (g.mode === 'plane-drag' && Array.isArray(g.nextUpdates) && g.nextUpdates.length > 1) {
+          callbacks.onMoveBox?.(g.nextUpdates);
+        } else {
+          callbacks.onMoveBox?.(g.boxId, { ...g.nextPos });
+        }
       } else {
         callbacks.onSelect?.({ boxIds: [g.boxId], connectorId: null });
       }
@@ -712,8 +934,9 @@ export class Interaction3D {
     }
 
     if (g.mode === 'resize-drag') {
-      if (g.moved) {
-        callbacks.onResizeBox?.(g.boxId, { ...g.nextSize });
+      this.scene3d.clearGuides();
+      if (g.moved && g.nextPatch) {
+        callbacks.onResizeBox?.(g.boxId, { ...g.nextPatch });
       }
     }
   }
@@ -723,7 +946,10 @@ export class Interaction3D {
     const g = this._gesture;
     this._gesture = null;
     this.scene3d.controls.enabled = true;
-    if (g.boxId) {
+    this.scene3d.clearGuides();
+    if (g.initialBoxes && Object.keys(g.initialBoxes).length > 1) {
+      this.scene3d._clearMultiBoxPreviews(Object.keys(g.initialBoxes));
+    } else if (g.boxId) {
       this.scene3d._clearBoxPreview(g.boxId);
     }
   }
@@ -816,12 +1042,30 @@ export class Interaction3D {
       return;
     }
 
+    if (event.key === 'Alt' && this._gesture && this._gesture.moved) {
+      event.preventDefault();
+      const g = this._gesture;
+      if (g.lastClientX !== undefined) {
+        if (g.mode === 'plane-drag') {
+          this._applyPlaneDragMove(g, g.lastClientX, g.lastClientY, true);
+        } else if (g.mode === 'z-drag') {
+          this._applyZDragMove(g, g.lastClientX, g.lastClientY, true);
+        } else if (g.mode === 'resize-drag') {
+          this._applyResizeDragMove(g, g.lastClientX, g.lastClientY, true);
+        }
+      }
+      return;
+    }
+
     if (event.key === 'Escape') {
       if (this._gesture) {
         const g = this._gesture;
         this._gesture = null;
         this.scene3d.controls.enabled = true;
-        if (g.boxId) {
+        this.scene3d.clearGuides();
+        if (g.initialBoxes && Object.keys(g.initialBoxes).length > 1) {
+          this.scene3d._clearMultiBoxPreviews(Object.keys(g.initialBoxes));
+        } else if (g.boxId) {
           this.scene3d._clearBoxPreview(g.boxId);
         }
       }
@@ -833,6 +1077,19 @@ export class Interaction3D {
           connectSourceId: null,
         });
       }
+    }
+  }
+
+  _handleKeyUp(event) {
+    if (this._destroyed || event.key !== 'Alt') return;
+    const g = this._gesture;
+    if (!g || !g.moved || g.lastClientX === undefined) return;
+    if (g.mode === 'plane-drag') {
+      this._applyPlaneDragMove(g, g.lastClientX, g.lastClientY, false);
+    } else if (g.mode === 'z-drag') {
+      this._applyZDragMove(g, g.lastClientX, g.lastClientY, false);
+    } else if (g.mode === 'resize-drag') {
+      this._applyResizeDragMove(g, g.lastClientX, g.lastClientY, false);
     }
   }
 
@@ -849,5 +1106,6 @@ export class Interaction3D {
     window.removeEventListener('pointercancel', this._onPointerCancel);
     containerEl.removeEventListener('dblclick', this._onDblClick);
     window.removeEventListener('keydown', this._onKeyDown);
+    window.removeEventListener('keyup', this._onKeyUp);
   }
 }

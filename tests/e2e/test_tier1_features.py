@@ -712,7 +712,7 @@ def test_t1_e10_01_export_json_v1_schema(app: AppDriver) -> None:
     b2 = app.create_box_2d(540, 280)
     app.connect_boxes_2d(b1, b2)
     doc = app.export_doc(validate=True)
-    assert doc["version"] == 1
+    assert doc["version"] == 2
     assert len(doc["boxes"]) == 2
     assert len(doc["connectors"]) == 1
 
